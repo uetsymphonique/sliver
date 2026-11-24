@@ -90,19 +90,28 @@ spawndll [--pid <pid>] <lib.dll> [args]
 
 ---
 
-## 5. `execute-bof` — Beacon Object File
+## 5. `execute-bof` / Extensions — Beacon Object File
 
-**Command:**
+**Commands:**
 ```
 execute-bof <bof.o> [args]
+
+extensions load <dir>        # register extension (one-time per client session)
+<extension-command> [args]   # run registered BOF
 ```
 
-**Behavior chain:**
-1. Client marshal typed args → `BOFArgsBuffer` (Cobalt Strike wire format)
-2. gRPC → implant `executeBOFWithLoader` (`handlers/handlers_bof.go`)
-3. Load BOF object file vào memory của implant
-4. Resolve Beacon API symbols
-5. Execute BOF → collect typed output → trả về client
+**Behavior chain (extension path — primary):**
+1. Client `extensions load <dir>` → reads `extension.json` → gRPC `RegisterExtensionReq`
+2. Implant `registerExtensionHandler` → `extension.Register(ext)` — load once per ID
+3. Client gọi custom command → gRPC `CallExtensionReq` với `IsBOF=true`
+4. Implant `callExtensionHandler` → `callExtension` → `executeBOF`
+5. `executeBOFWithLoader` → Reflektor `bof.Load(data)` / `bof.LoadWithOptions(data, opts)`
+6. Reflektor: parse COFF object → resolve Beacon API symbols → execute entry point
+7. Collect typed output (`[]bof.Output`) → protobuf → trả về client
+
+**Default entry points:** `go`, `_go`, `coffee`, `_coffee` — nếu extension.json không chỉ định entry point khác, Reflektor dùng default lookup.
+
+`execute-bof` đi thẳng vào step 4-7, bỏ qua extension registration.
 
 Chạy trong memory của implant process, không spawn process mới.
 
@@ -329,7 +338,7 @@ execute-shellcode (self-inject, AMSI/ETW patched)
   ↓ T1620 + T1562.001
 execute-assembly (CLR in-proc)
   ↓ T1620
-execute-bof (BOF in-proc)
+execute-bof / extensions (BOF in-proc, Reflektor loader)
   ↓ T1620
 ```
 
